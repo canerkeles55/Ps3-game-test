@@ -1,0 +1,12 @@
+name: PS3 derle
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src" -w /src mayo2853/ps3dev-latest:latest make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oyun
+          path: "*.pkg"
