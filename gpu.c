@@ -6,6 +6,7 @@
 #include "data.h"
 
 #define NTEX (sizeof(TEX)/sizeof(TEX[0]))
+#define NEAR_Z 0.5f
 static u32 texoff[NTEX];
 static int running=1;
 static void on_sys(u64 status,u64 param,void *d){ if(status==SYSUTIL_EXIT_GAME) running=0; }
@@ -22,29 +23,76 @@ static void load_textures(void){
   }
 }
 
-/* the CPU only moves the corners; the RSX fills the pixels */
-static void vertex(float x,float y,float z,float u,float v,u32 col){
+/* Tiny3D viewport is width/1920, height/1080, so a normal NDC projection
+   collapses the world to a few pixels. cot=1 and knf=1/(1200*aspect) puts
+   the old focal length (0.625*screenW) back on that virtual screen.
+   2D mode ignores this matrix and forces identity. */
+static void set_camera_proj(void){
+  float w=Video_Resolution.width, h=Video_Resolution.height;
+  if(h<1.f){ w=1920.f; h=1080.f; }
+  float aspect=(w/h)*(1080.f/1920.f);
+  float knf=1.f/(1200.f*aspect);
+  float farp=10000.f;
+  float nearp=knf*farp/(farp+knf);
+  MATRIX proj=MatrixProjPerspective(90.f, aspect, nearp, farp);
+  tiny3d_SetProjectionMatrix(&proj);
+  tiny3d_SetMatrixModelView(NULL);
+}
+
+typedef struct { float x,y,z,u,v; } V5;
+
+static void view_of(float x,float y,float z,float u,float v, V5 *o){
   x-=cx; y-=cy; z-=cz;
   float rx=x*cyaw-z*syaw, fz=x*syaw+z*cyaw;
-  float ry=y*cp-fz*sp, d=y*sp+fz*cp;
-  tiny3d_VertexPos4(rx*1.25f, ry*2.222f, (d-1.0f)*1.001f, d);
-  tiny3d_VertexColor(col);
-  tiny3d_VertexTexture(u,v);
+  o->x=rx; o->y=y*cp-fz*sp; o->z=y*sp+fz*cp; o->u=u; o->v=v;
+}
+
+static void emit5(const V5 *p){
+  tiny3d_VertexPos(p->x,p->y,p->z);
+  tiny3d_VertexColor(0xffffffff);
+  tiny3d_VertexTexture(p->u,p->v);
+}
+
+/* Clip to z>=NEAR_Z. One vertex behind the camera is enough to explode
+   the perspective divide, so dropping the triangle only when all three
+   are behind still leaves the spaghetti. */
+static int clip_near(const V5 in[3], V5 out[4]){
+  int n=0;
+  for(int i=0;i<3;i++){
+    V5 a=in[i], b=in[(i+1)%3];
+    int ain=a.z>=NEAR_Z, bin=b.z>=NEAR_Z;
+    if(ain && bin) out[n++]=b;
+    else if(ain || bin){
+      float t=(NEAR_Z-a.z)/(b.z-a.z);
+      V5 c;
+      c.x=a.x+(b.x-a.x)*t; c.y=a.y+(b.y-a.y)*t; c.z=NEAR_Z;
+      c.u=a.u+(b.u-a.u)*t; c.v=a.v+(b.v-a.v)*t;
+      out[n++]=c;
+      if(!ain && bin) out[n++]=b;
+    }
+  }
+  return n;
 }
 
 static void draw_mesh(const GTri *t,const unsigned char *m,int n){
   int last=-1, count=0;
   for(int k=0;k<n;k++){
-    if(m[k]!=last || count>=1000){
+    V5 in[3], out[4];
+    for(int j=0;j<3;j++)
+      view_of(t[k].p[j*3]*0.01f, t[k].p[j*3+1]*0.01f, t[k].p[j*3+2]*0.01f,
+              t[k].uv[j*2]/1024.0f, t[k].uv[j*2+1]/1024.0f, &in[j]);
+    int nv=clip_near(in, out);
+    if(nv<3) continue;
+    int add=nv==4?6:3;
+    if(m[k]!=last || count+add>1000){
       if(last>=0) tiny3d_End();
       last=m[k]; count=0;
       tiny3d_SetTexture(0,texoff[last],TEX[last].s,TEX[last].s,TEX[last].s*4,TINY3D_TEX_FORMAT_A8R8G8B8,TEXTURE_LINEAR);
       tiny3d_SetPolygon(TINY3D_TRIANGLES);
     }
-    float p[3][3];
-    for(int j=0;j<3;j++) for(int a=0;a<3;a++) p[j][a]=t[k].p[j*3+a]*0.01f;
-    for(int j=0;j<3;j++) vertex(p[j][0],p[j][1],p[j][2],t[k].uv[j*2]/1024.0f,t[k].uv[j*2+1]/1024.0f,0xffffffff);
-    count++;
+    emit5(&out[0]); emit5(&out[1]); emit5(&out[2]);
+    if(nv==4){ emit5(&out[0]); emit5(&out[2]); emit5(&out[3]); }
+    count+=add;
   }
   if(last>=0) tiny3d_End();
 }
@@ -77,7 +125,6 @@ static void digit(float x,float y,int d){
 }
 
 int main(void){
-  static float identity[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   tiny3d_Init(8*1024*1024);
   ioPadInit(7);
   sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0,on_sys,NULL);
@@ -110,8 +157,7 @@ int main(void){
 
     tiny3d_Clear(0xff8fc0e0,TINY3D_CLEAR_ALL);
     tiny3d_Project3D();
-    tiny3d_SetProjectionMatrix((MATRIX*)identity);
-    tiny3d_SetMatrixModelView((MATRIX*)identity);
+    set_camera_proj();
     draw_mesh(garm.t,garm.m,garm.n);
     draw_mesh(car,carm,ncar);
 
