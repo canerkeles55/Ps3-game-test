@@ -1,21 +1,19 @@
-ifeq ($(strip $(PSL1GHT)),)
-$(error PSL1GHT ayarli degil)
-endif
 include $(PSL1GHT)/ppu_rules
 
-TITLE     := Col Yolu
-APPID     := COLY00001
+TITLE     := Col GPU Test
+APPID     := COLY00002
 CONTENTID := UP0001-$(APPID)_00-0000000000000000
 BUILDDIR  := $(CURDIR)/build
 
-CFLAGS := -O3 -ffast-math -Wall $(MACHDEP) -I$(PSL1GHT)/ppu/include
-LIBS   := -L$(PSL1GHT)/ppu/lib -lrsx -lgcm_sys -lio -lsysutil -lrt -llv2 -lm
+T3DLIB := $(dir $(firstword $(shell find $(CURDIR)/tiny3D -name libtiny3d.a)))
+CFLAGS := -O3 -ffast-math -Wall $(MACHDEP) -I$(PSL1GHT)/ppu/include -I$(CURDIR)/tiny3D/lib/include
+LIBS   := -L$(T3DLIB) -L$(PSL1GHT)/ppu/lib -ltiny3d -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lrt -llv2 -lm
 
-all: col.pkg
+all: gpu.pkg
 
-main.o: main.c game.h data.h tex_car.h
-	$(CC) $(CFLAGS) -c main.c -o main.o
+gpu.o: gpu.c data.h tex_car.h
+	$(CC) $(CFLAGS) -c gpu.c -o gpu.o
 
-col.elf: main.o
-	$(CC) $(MACHDEP) main.o $(LIBS) -o col.elf
+gpu.elf: gpu.o
+	$(CC) $(MACHDEP) gpu.o $(LIBS) -o gpu.elf
 	mkdir -p $(BUILDDIR)
