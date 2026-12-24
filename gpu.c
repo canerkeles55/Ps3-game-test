@@ -11,13 +11,13 @@ static void on_sys(u64 status,u64 param,void *d){ if(status==SYSUTIL_EXIT_GAME) 
 static float axis(unsigned v){ float a=((int)v-128)/127.0f; return fabsf(a)<0.2f?0:a; }
 
 /* dokular ilk kullanimda ekran karti bellegine kopyalanir */
-static struct{const unsigned*p;u32 off;}tc[512];static int ntc;
+static struct{const unsigned*p;u32 off;}tc[128];static int ntc;
 static u32 tex_off(const unsigned*p,int w,int h){
   for(int i=0;i<ntc;i++)if(tc[i].p==p)return tc[i].off;
   u32 *m=(u32*)tiny3d_AllocTexture(w*h*4);
   for(int k=0;k<w*h;k++)m[k]=0xff000000u|p[k];
   u32 o=tiny3d_TextureOffset(m);
-  if(ntc<512){tc[ntc].p=p;tc[ntc].off=o;ntc++;}
+  if(ntc<128){tc[ntc].p=p;tc[ntc].off=o;ntc++;}
   return o;
 }
 /* ayni dokulu ucgenler tek seferde gonderilir */
@@ -89,12 +89,6 @@ int main(void){
     set_camera_proj();
     hud=0;
     draw();
-    { /* FPS sayaci: PS3 zaman sayaci 79.8 MHz */
-      static unsigned long long t0;static int n,fps;char s[16];
-      unsigned long long t=__builtin_ppc_get_timebase();n++;
-      if(t-t0>=79800000ull){fps=n;n=0;t0=t;}
-      snprintf(s,16,"FPS %d",fps);text(780,10,s);
-    }
     flush();
     tiny3d_Flip();
   }

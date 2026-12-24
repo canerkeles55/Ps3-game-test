@@ -94,21 +94,12 @@ static unsigned mix(unsigned c,float k,unsigned f,float t){
   unsigned r=0;for(int i=0;i<24;i+=8){float v=((c>>i)&255)*k*(1-t)+((f>>i)&255)*t;r|=(unsigned)(v>255?255:v)<<i;}return r;
 }
 static int unlit;
-#define FX 1.0f  /* yatay gorus siniri (paylı) */
-#define FY 0.7f  /* dikey */
-static int seen(V w,float r){ /* kure ekranda mi */
-  V p=view(w);
-  return !(p.z<1-r||fabsf(p.x)-FX*p.z>r*1.42f||fabsf(p.y)-FY*p.z>r*1.23f);
-}
 static void tri(V a,V b,V c,unsigned col){
   V u={b.x-a.x,b.y-a.y,b.z-a.z},v={c.x-a.x,c.y-a.y,c.z-a.z};
   V n={u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
   float len=sqrtf(n.x*n.x+n.y*n.y+n.z*n.z)+1e-6f;
   float k=.65f+.45f*fabsf(n.x*.3f+n.y*.9f+n.z*.3f)/len;
   V p[3]={view(a),view(b),view(c)},o[4];int m=0;
-#define ALL3(f,k) (p[0].f>k*p[0].z&&p[1].f>k*p[1].z&&p[2].f>k*p[2].z)
-  if(ALL3(x,FX)||ALL3(y,FY)||(-p[0].x>FX*p[0].z&&-p[1].x>FX*p[1].z&&-p[2].x>FX*p[2].z)||(-p[0].y>FY*p[0].z&&-p[1].y>FY*p[1].z&&-p[2].y>FY*p[2].z))return;
-  if(p[0].z<1&&p[1].z<1&&p[2].z<1)return;
   float fog=(p[0].z-220)/240;fog=fog<0?0:fog>1?1:fog;
   if(tx0)col=unlit?256:(unsigned)(k*250);else if(!ghost)col=mix(col,k,0xd9c29a,fog);
   for(int i=0;i<3;i++){V s=p[i],e=p[(i+1)%3];
@@ -125,9 +116,8 @@ static void box(float x,float y,float z,float w,float h,float d,unsigned c){
 static float sink(void){return (!it[1].s&&!it[2].s&&!it[3].s&&!it[4].s)?0:1.6f;}
 /* car-local point to world */
 static V carw(float x,float y,float z){
-  static float kx=1e30f,kz,kh,s,c,sl,g;
-  if(cx!=kx||cz!=kz||ch!=kh){kx=cx;kz=cz;kh=ch;s=sinf(ch);c=cosf(ch);sl=(roadh(cz+c*11)-roadh(cz-c*11))/22;g=ground(cx,cz);}
-  V r={cx+x*c+z*s,g+y+z*sl-sink(),cz-x*s+z*c};return r;
+  float s=sinf(ch),c=cosf(ch),sl=(roadh(cz+c*11)-roadh(cz-c*11))/22;
+  V r={cx+x*c+z*s,ground(cx,cz)+y+z*sl-sink(),cz-x*s+z*c};return r;
 }
 static V center(int i){
   if(!it[i].s)return carw(part[i].c[0],part[i].c[1],part[i].c[2]);
@@ -138,20 +128,6 @@ static void use(int m){tx0=TEX[m].a;tx1=TEX[m].b;tw0=th0=TEX[m].s;tw1=th1=TEX[m]
 /* mode: 0 as stored, 1 car local, 2 offset (turned about y by r) */
 static void mesh(const GTri*t,const unsigned char*m,int n,int mode,float ox,float oy,float oz,float r,unsigned over){
   float sr=sinf(r),cr=cosf(r);
-  static struct{const GTri*t;int n;V c;float r;}bs[128];static int nbs;
-  int b=0;while(b<nbs&&(bs[b].t!=t||bs[b].n!=n))b++;
-  if(b==nbs&&nbs<128){
-    V lo={1e9f,1e9f,1e9f,0,0},hi={-1e9f,-1e9f,-1e9f,0,0};
-    for(int k=0;k<n;k++)for(int j=0;j<3;j++){V q=gv(&t[k],j);
-      lo.x=fminf(lo.x,q.x);lo.y=fminf(lo.y,q.y);lo.z=fminf(lo.z,q.z);hi.x=fmaxf(hi.x,q.x);hi.y=fmaxf(hi.y,q.y);hi.z=fmaxf(hi.z,q.z);}
-    V c={(lo.x+hi.x)/2,(lo.y+hi.y)/2,(lo.z+hi.z)/2,0,0};
-    float dx=hi.x-c.x,dy=hi.y-c.y,dz=hi.z-c.z;
-    bs[b].t=t;bs[b].n=n;bs[b].c=c;bs[b].r=sqrtf(dx*dx+dy*dy+dz*dz);nbs++;
-  }
-  if(b<nbs){V c=bs[b].c,w=c;float rad=bs[b].r*1.1f+.5f;
-    if(mode==1)w=carw(c.x,c.y,c.z);
-    else if(mode==2){w.x=ox+c.x*cr+c.z*sr;w.y=oy+c.y;w.z=oz-c.x*sr+c.z*cr;}
-    if(!seen(w,rad))return;}
   for(int k=0;k<n;k++){V p[3];
     for(int j=0;j<3;j++){V q=gv(&t[k],j),w=q;
       if(mode==1){w=carw(q.x,q.y,q.z);}
@@ -286,14 +262,12 @@ static void draw(void){
   for(int j=gz-26;j<=gz+26;j++)for(int i=gx-20;i<=gx+20;i++){
     float x=i*16,z=j*16,mx=x+8-cam.x,mz=z+8-cam.z;
     if(mx*sy_+mz*cy_<-30)continue;
-    {V m={x+8,ground(x+8,z+8),z+8,0,0};if(!seen(m,24))continue;}
     V a={x,ground(x,z)-.3f,z,x/48,z/48},b={x+16,ground(x+16,z)-.3f,z,(x+16)/48,z/48},
       c={x+16,ground(x+16,z+16)-.3f,z+16,(x+16)/48,(z+16)/48},d={x,ground(x,z+16)-.3f,z+16,x/48,(z+16)/48};
     tx0=sand0;tx1=sand1;tw0=th0=256;tw1=th1=64;quad(a,b,c,d,0);
   }
   tx0=road0;tx1=road1;tw0=512;th0=256;tw1=128;th1=64;
   for(int j=gz-26;j<=gz+26;j++){float z=j*16;
-    {V m={0,roadh(z+8),z+8,0,0};if(!seen(m,26))continue;}
     V a={-20,roadh(z),z,z/96,0},b={20,roadh(z),z,z/96,.999f},c={20,roadh(z+16),z+16,(z+16)/96,.999f},d={-20,roadh(z+16),z+16,(z+16)/96,0};
     quad(a,b,c,d,0);
   }

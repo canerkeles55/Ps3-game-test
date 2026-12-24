@@ -11,7 +11,7 @@ LIBS   := -L$(T3DLIB) -L$(PSL1GHT)/ppu/lib -ltiny3d -lrsx -lgcm_sys -lio -lsysut
 
 all: gpu.pkg
 
-gpu.o: gpu.c game.h driver.h garage.h hands.h skin.h mask.h cab.h props.h post.h data.h tex_car.h
+gpu.o: gpu.c game.h data.h tex_car.h garage.h driver.h hands.h skin.h mask.h cab.h props.h post.h
 	$(CC) $(CFLAGS) -c gpu.c -o gpu.o
 
 gpu.elf: gpu.o

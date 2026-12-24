@@ -43,7 +43,6 @@ static void draw_cab(void){
 /* garaj arka plan esyalari */
 static void prop(const CTri*t,int n,const unsigned*c,const unsigned*tex,int has,float x,float z,float a){
   float cs=cosf(a),sn=sinf(a),y=ground(x,z);
-  {V m={x,y+3,z,0,0};if(!seen(m,12))return;}
   for(int k=0;k<n;k++){V p[3];
     for(int j=0;j<3;j++){const float*q=t[k].p+j*3;p[j]=L3(x+q[0]*cs+q[2]*sn,y+q[1],z-q[0]*sn+q[2]*cs);p[j].u=t[k].uv[j*2];p[j].v=t[k].uv[j*2+1];}
     if(has)skin(tex,256,256);else tx0=0;
