@@ -1,6 +1,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "data.h"
 static int W=854,H=480,hq=1;
 static unsigned fb[854*480];static float zb[854*480];
@@ -9,7 +10,7 @@ typedef struct{float lx,ly,rx,ry,gas,brake;int x,tri,cir,sq,sel;}In;
 static struct{int s;float x,y,z;}it[NPART];
 static float px=30,pz=9,yaw=1.95f,pitch=-.25f,cx=60,cz=0,ch=-1.5708f,spd,fuel=100,crank,dist;
 static int hand=-1,game=-1,bolts,oc,ox_;static float nd,zone=.4f;static int loose[NPART];
-static int held=-1,incar,engine,fp,ghost,old_t,old_s;
+static int held=-1,incar,engine,fp=1,ghost,old_t,old_s;
 static char msg[64]="X BASILI TUT: PARCA TASI";
 static const float need[NPART]={0,1,1,1,1,0,0,0,0,0,0,1,1,1,0,1,0,0};
 
@@ -34,6 +35,10 @@ static V view(V p){
 static inline unsigned lerp(unsigned a,unsigned b,unsigned f){
   return ((((a&0xff00ff)*(256-f)+(b&0xff00ff)*f)>>8)&0xff00ff)|((((a&0xff00)*(256-f)+(b&0xff00)*f)>>8)&0xff00);
 }
+#ifdef GPU
+static void raster(V a,V b,V c,unsigned col);
+static void rect(int x,int y,int w,int h,unsigned c);
+#else
 static void raster(V a,V b,V c,unsigned col){
   V s[3]={a,b,c};int i;
   for(i=0;i<3;i++){float iz=1/s[i].z;s[i].x=W/2-0+s[i].x*iz*(W*.625f);s[i].y=H/2-s[i].y*iz*(W*.625f);s[i].z=iz;s[i].u*=iz;s[i].v*=iz;}
@@ -81,8 +86,19 @@ static void raster(V a,V b,V c,unsigned col){
     }
   }
 }
+static void rect(int x,int y,int w,int h,unsigned c){
+  for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++)fb[j*W+i]=c;
+}
+#endif
 static unsigned mix(unsigned c,float k,unsigned f,float t){
   unsigned r=0;for(int i=0;i<24;i+=8){float v=((c>>i)&255)*k*(1-t)+((f>>i)&255)*t;r|=(unsigned)(v>255?255:v)<<i;}return r;
+}
+static int unlit;
+#define FX 1.0f  /* yatay gorus siniri (paylı) */
+#define FY 0.7f  /* dikey */
+static int seen(V w,float r){ /* kure ekranda mi */
+  V p=view(w);
+  return !(p.z<1-r||fabsf(p.x)-FX*p.z>r*1.42f||fabsf(p.y)-FY*p.z>r*1.23f);
 }
 static void tri(V a,V b,V c,unsigned col){
   V u={b.x-a.x,b.y-a.y,b.z-a.z},v={c.x-a.x,c.y-a.y,c.z-a.z};
@@ -90,8 +106,11 @@ static void tri(V a,V b,V c,unsigned col){
   float len=sqrtf(n.x*n.x+n.y*n.y+n.z*n.z)+1e-6f;
   float k=.65f+.45f*fabsf(n.x*.3f+n.y*.9f+n.z*.3f)/len;
   V p[3]={view(a),view(b),view(c)},o[4];int m=0;
+#define ALL3(f,k) (p[0].f>k*p[0].z&&p[1].f>k*p[1].z&&p[2].f>k*p[2].z)
+  if(ALL3(x,FX)||ALL3(y,FY)||(-p[0].x>FX*p[0].z&&-p[1].x>FX*p[1].z&&-p[2].x>FX*p[2].z)||(-p[0].y>FY*p[0].z&&-p[1].y>FY*p[1].z&&-p[2].y>FY*p[2].z))return;
+  if(p[0].z<1&&p[1].z<1&&p[2].z<1)return;
   float fog=(p[0].z-220)/240;fog=fog<0?0:fog>1?1:fog;
-  if(tx0)col=(unsigned)(k*250);else if(!ghost)col=mix(col,k,0xd9c29a,fog);
+  if(tx0)col=unlit?256:(unsigned)(k*250);else if(!ghost)col=mix(col,k,0xd9c29a,fog);
   for(int i=0;i<3;i++){V s=p[i],e=p[(i+1)%3];
     if(s.z>=1)o[m++]=s;
     if((s.z>=1)!=(e.z>=1)){float t=(1-s.z)/(e.z-s.z);V q={s.x+(e.x-s.x)*t,s.y+(e.y-s.y)*t,1,s.u+(e.u-s.u)*t,s.v+(e.v-s.v)*t};o[m++]=q;}}
@@ -106,8 +125,9 @@ static void box(float x,float y,float z,float w,float h,float d,unsigned c){
 static float sink(void){return (!it[1].s&&!it[2].s&&!it[3].s&&!it[4].s)?0:1.6f;}
 /* car-local point to world */
 static V carw(float x,float y,float z){
-  float s=sinf(ch),c=cosf(ch),sl=(roadh(cz+c*11)-roadh(cz-c*11))/22;
-  V r={cx+x*c+z*s,ground(cx,cz)+y+z*sl-sink(),cz-x*s+z*c};return r;
+  static float kx=1e30f,kz,kh,s,c,sl,g;
+  if(cx!=kx||cz!=kz||ch!=kh){kx=cx;kz=cz;kh=ch;s=sinf(ch);c=cosf(ch);sl=(roadh(cz+c*11)-roadh(cz-c*11))/22;g=ground(cx,cz);}
+  V r={cx+x*c+z*s,g+y+z*sl-sink(),cz-x*s+z*c};return r;
 }
 static V center(int i){
   if(!it[i].s)return carw(part[i].c[0],part[i].c[1],part[i].c[2]);
@@ -118,6 +138,20 @@ static void use(int m){tx0=TEX[m].a;tx1=TEX[m].b;tw0=th0=TEX[m].s;tw1=th1=TEX[m]
 /* mode: 0 as stored, 1 car local, 2 offset (turned about y by r) */
 static void mesh(const GTri*t,const unsigned char*m,int n,int mode,float ox,float oy,float oz,float r,unsigned over){
   float sr=sinf(r),cr=cosf(r);
+  static struct{const GTri*t;int n;V c;float r;}bs[128];static int nbs;
+  int b=0;while(b<nbs&&(bs[b].t!=t||bs[b].n!=n))b++;
+  if(b==nbs&&nbs<128){
+    V lo={1e9f,1e9f,1e9f,0,0},hi={-1e9f,-1e9f,-1e9f,0,0};
+    for(int k=0;k<n;k++)for(int j=0;j<3;j++){V q=gv(&t[k],j);
+      lo.x=fminf(lo.x,q.x);lo.y=fminf(lo.y,q.y);lo.z=fminf(lo.z,q.z);hi.x=fmaxf(hi.x,q.x);hi.y=fmaxf(hi.y,q.y);hi.z=fmaxf(hi.z,q.z);}
+    V c={(lo.x+hi.x)/2,(lo.y+hi.y)/2,(lo.z+hi.z)/2,0,0};
+    float dx=hi.x-c.x,dy=hi.y-c.y,dz=hi.z-c.z;
+    bs[b].t=t;bs[b].n=n;bs[b].c=c;bs[b].r=sqrtf(dx*dx+dy*dy+dz*dz);nbs++;
+  }
+  if(b<nbs){V c=bs[b].c,w=c;float rad=bs[b].r*1.1f+.5f;
+    if(mode==1)w=carw(c.x,c.y,c.z);
+    else if(mode==2){w.x=ox+c.x*cr+c.z*sr;w.y=oy+c.y;w.z=oz-c.x*sr+c.z*cr;}
+    if(!seen(w,rad))return;}
   for(int k=0;k<n;k++){V p[3];
     for(int j=0;j<3;j++){V q=gv(&t[k],j),w=q;
       if(mode==1){w=carw(q.x,q.y,q.z);}
@@ -127,15 +161,21 @@ static void mesh(const GTri*t,const unsigned char*m,int n,int mode,float ox,floa
     tri(p[0],p[1],p[2],over);}
   tx0=0;
 }
+#include "garage.h"
 static void draw_part(int i,int installed,unsigned over){
   if(installed)mesh(part[i].t,part[i].m,part[i].n,1,0,0,0,0,over);
   else mesh(part[i].t,part[i].m,part[i].n,2,it[i].x-part[i].c[0],it[i].y-part[i].c[1],it[i].z-part[i].c[2],0,over);
 }
+static float half_[NPART];
 static void game_init(void){
   static const float at[NPART][2]={{0,0},{37,14},{42,14},{37,-14},{42,-14},{55,14},{48,14},{48,-14},{58,-18},{58,-11},{58,-14.5f},
     {78,13},{68,-13},{84,11},{68,14},{74,-13},{79,-12},{83,-12}};
   for(int i=1;i<NPART;i++){it[i].s=1;it[i].x=at[i][0];it[i].z=at[i][1];
     it[i].y=ground(it[i].x,it[i].z)+part[i].c[1]-part[i].low;}
+  for(int i=1;i<NPART;i++){float m=0;
+    for(int k=0;k<part[i].n;k++)for(int j=0;j<3;j++){float a=fabsf(part[i].t[k].p[j*3]*.01f-part[i].c[0]),b=fabsf(part[i].t[k].p[j*3+2]*.01f-part[i].c[2]);if(a>m)m=a;if(b>m)m=b;}
+    half_[i]=m;}
+  it[14].s=it[15].s=0; /* koltuk ve direksiyon takili */
 }
 static int missing(void){for(int i=1;i<NPART;i++)if(need[i]&&(it[i].s||loose[i]))return i;return 0;}
 /* returns the part (or -1) / tool the player looks at */
@@ -143,12 +183,20 @@ static float aim(V c,float ey){
   float x=c.x-px,y=c.y-ey,z=c.z-pz,t=x*sinf(yaw)*cosf(pitch)+y*sinf(pitch)+z*cosf(yaw)*cosf(pitch),off=x*x+y*y+z*z-t*t;
   return (t>0&&t<24&&off<16)?t+off:1e9f;
 }
+#include "driver.h"
+static float gas_,brake_;
 static void update(In in){
+  gas_=in.gas>0;brake_=in.brake>0;
+  frame++;if(keyt>0)keyt--;if(!incar)cranking=0;
   int T=in.tri&&!old_t;old_t=in.tri;
   if(in.sq&&!old_s)fp=!fp;
   old_s=in.sq;
   float dt=1/30.f;
-  static int os;if(in.sel&&!os){hq=!hq;W=hq?854:640;H=hq?480:360;snprintf(msg,64,hq?"KALITE: YUKSEK":"KALITE: HIZLI");}os=in.sel;
+  static int os;
+#ifdef GPU
+  in.sel=0;
+#endif
+  if(in.sel&&!os){hq=!hq;W=hq?854:640;H=hq?480:360;snprintf(msg,64,hq?"KALITE: YUKSEK":"KALITE: HIZLI");}os=in.sel;
   int C=in.cir&&!oc,X=in.x&&!ox_;oc=in.cir;ox_=in.x;
   if(game>=0){ /* bolt minigame: press X while the needle is in the green */
     nd+=.022f+.004f*bolts;if(nd>1)nd-=1;
@@ -182,20 +230,29 @@ static void update(In in){
       if(held>=0)it[held].s=2;
     }
     if(held>=0){
-      it[held].x=px+fx*10;it[held].z=pz+fz*10;it[held].y=ey-3+pitch*9;
+      /* the long drive gibi: parca bakilan yonde havada, agirlikli takip eder */
+      float D=fminf(6.f+half_[held]*.8f,11.f),tx_=px+fx*D*cosf(pitch),tz_=pz+fz*D*cosf(pitch),ty_=ey-1.6f+sinf(pitch)*D;
+      it[held].x+=(tx_-it[held].x)*.22f;it[held].y+=(ty_-it[held].y)*.18f;it[held].z+=(tz_-it[held].z)*.22f;
       float g=ground(it[held].x,it[held].z)+part[held].c[1]-part[held].low;if(it[held].y<g)it[held].y=g;
       V s=carw(part[held].c[0],part[held].c[1],part[held].c[2]);
       int near=hypotf(s.x-it[held].x,s.z-it[held].z)<5;
       snprintf(msg,64,"%s%s",part[held].name,near?": BIRAK VE TAK":"");
       if(!in.x){it[held].s=near?0:1;loose[held]=near;if(!near)it[held].y=g;held=-1;msg[0]=0;}
     }
-    if(T&&hypotf(px-cx,pz-cz)<22){incar=1;strcpy(msg,"DAIRE BASILI TUT: CALISTIR");if(held>=0){it[held].s=1;held=-1;}}
+    if(T&&hypotf(px-cx,pz-cz)<22){incar=1;strcpy(msg,"DAIRE BASILI TUT: KONTAK");if(held>=0){it[held].s=1;held=-1;}}
   }else{
-    if(in.cir&&!engine){
+    lookx+=(in.rx*1.5f-lookx)*.2f;looky+=(in.ry*-.6f-looky)*.2f;
+    steer+=(-in.lx*1.1f-steer)*.2f;
+    {float a=fabsf(spd);int g=a<.6f?1:a<1.4f?2:a<2.2f?3:a<3.1f?4:5;
+     if(g!=gear&&shift_t==0){gear+=g>gear?1:-1;shift_t=18;}
+     if(shift_t>0)shift_t--;}
+    cranking=0;
+    if(engine&&C&&fabsf(spd)<.2f){engine=0;keyt=20;strcpy(msg,"KONTAK KAPATILDI");}
+    else if(in.cir&&!engine){
       
       int m=missing();
       if(m)snprintf(msg,64,"EKSIK: %s",part[m].name);
-      else if(fuel>0&&(crank+=dt)>1){engine=1;strcpy(msg,"MOTOR CALISTI: R2 GAZ");}
+      else if(fuel>0){cranking=1;if((crank+=dt)>1){engine=1;cranking=0;keyt=24;strcpy(msg,"MOTOR CALISTI: R2 GAZ");}}
     }else crank=0;
     if(engine){spd+=in.gas*.06f;spd-=in.brake*.08f;fuel-=(.004f+in.gas*.012f);if(fuel<=0){fuel=0;engine=0;strcpy(msg,"BENZIN BITTI");}}
     spd*=fabsf(cx)>18?.965f:.985f;spd=spd>4?4:spd<-1?-1:spd;
@@ -212,14 +269,16 @@ static void text(int x,int y,const char*s){
     else if(*s>='A'&&*s<='Z')g=gl[*s-'A'];
     else if(*s==':')g="02020";
     if(g)for(int r=0;r<5;r++)for(int c=0;c<3;c++)if((g[r]-'0')&(4>>c))
-      for(int k=0;k<4;k++)fb[(y+r*2+(k>>1))*W+x+c*2+(k&1)]=0xffffff;
+      rect(x+c*2,y+r*2,2,2,0xffffff);
   }
 }
 static void draw(void){
+  #ifndef GPU
   for(int i=0;i<W*H;i++){fb[i]=i<W*H/2?0x8fc0e0:0xd9c29a;zb[i]=0;}
+#endif
   float ya,pa;
   if(!incar){ya=yaw;pa=pitch;cam.x=px;cam.y=ground(px,pz)+11;cam.z=pz;}
-  else if(fp||(cx>-20&&cx<100&&fabsf(cz)<60)){ya=ch;pa=-.12f;cam=carw(-3,10,3);}
+  else if(fp||(cx>-20&&cx<100&&fabsf(cz)<60)){ya=ch+lookx;pa=-.38f+looky;cam=carw(-3,10.85f,2.65f);if(engine||cranking)cam.y+=sinf(frame*3.7f)*(cranking?.03f:.01f);}
   else{ya=ch;pa=-.28f;cam.x=cx-sinf(ch)*48;cam.z=cz-cosf(ch)*48;cam.y=ground(cx,cz)+22;}
   cy_=cosf(ya);sy_=sinf(ya);cp=cosf(pa);sp=sinf(pa);
   /* only cells around the camera exist: new ones appear ahead, old ones vanish behind */
@@ -227,17 +286,20 @@ static void draw(void){
   for(int j=gz-26;j<=gz+26;j++)for(int i=gx-20;i<=gx+20;i++){
     float x=i*16,z=j*16,mx=x+8-cam.x,mz=z+8-cam.z;
     if(mx*sy_+mz*cy_<-30)continue;
+    {V m={x+8,ground(x+8,z+8),z+8,0,0};if(!seen(m,24))continue;}
     V a={x,ground(x,z)-.3f,z,x/48,z/48},b={x+16,ground(x+16,z)-.3f,z,(x+16)/48,z/48},
       c={x+16,ground(x+16,z+16)-.3f,z+16,(x+16)/48,(z+16)/48},d={x,ground(x,z+16)-.3f,z+16,x/48,(z+16)/48};
     tx0=sand0;tx1=sand1;tw0=th0=256;tw1=th1=64;quad(a,b,c,d,0);
   }
   tx0=road0;tx1=road1;tw0=512;th0=256;tw1=128;th1=64;
   for(int j=gz-26;j<=gz+26;j++){float z=j*16;
+    {V m={0,roadh(z+8),z+8,0,0};if(!seen(m,26))continue;}
     V a={-20,roadh(z),z,z/96,0},b={20,roadh(z),z,z/96,.999f},c={20,roadh(z+16),z+16,(z+16)/96,.999f},d={-20,roadh(z+16),z+16,(z+16)/96,0};
     quad(a,b,c,d,0);
   }
   tx0=0;
-  mesh(garm.t,garm.m,garm.n,0,0,0,0,0,0);
+  draw_garage();
+  draw_props();
   for(int i=0;i<NTOOL;i++)if(i!=hand)mesh(tool[i].t,tool[i].m,tool[i].n,2,toolx(i),ground(toolx(i),toolz(i))+.3f,toolz(i),0,0);
   /* cacti and rocks: placed by a hash of the cell, so they appear ahead and vanish behind */
   for(int j=gz-18;j<=gz+18;j++)for(int i=gx-14;i<=gx+14;i++){
@@ -250,21 +312,34 @@ static void draw(void){
     else if(h%11==0){V t={x,y+3*k,z},p[5]={{x-4*k,y,z},{x-k,y,z-3*k},{x+4*k,y,z-k},{x+2*k,y,z+3*k},{x-2*k,y,z+2*k}};
       for(int n=0;n<5;n++)tri(p[n],p[(n+1)%5],t,(n&1)?0x8a7158:0x9c8266);}
   }
-  draw_part(0,1,0);
-  for(int i=1;i<NPART;i++)draw_part(i,!it[i].s,0);
+  draw_trim(0,in0);
+  draw_cab();
+  for(int i=1;i<NPART;i++){
+    if(i==11&&!it[i].s)draw_engine();
+    else if(i==14)draw_seat();
+    else if((i==6||i==7)&&!it[i].s)draw_trim(i,i==6?in6:in7);
+    else if(i!=15||it[i].s)draw_part(i,!it[i].s,0);
+  }
+  if(!it[15].s)draw_wheel();
+  if(hypotf(cam.x-cx,cam.z-cz)<120){draw_key();if(incar)draw_driver(gas_,brake_);}
   if(held>=0){V s=carw(part[held].c[0],part[held].c[1],part[held].c[2]);
     if(hypotf(s.x-it[held].x,s.z-it[held].z)<5){ghost=1;draw_part(held,1,0x20ff40);ghost=0;}}
-  if(hand>=0&&!incar&&held<0){for(int i=0;i<W*H;i++)zb[i]=0;
+  if(hand>=0&&!incar&&held<0){
+#ifndef GPU
+    for(int i=0;i<W*H;i++)zb[i]=0;
+#endif
     float fx=sinf(yaw),fz=cosf(yaw);
     mesh(tool[hand].t,tool[hand].m,tool[hand].n,2,px+fx*7+fz*2.6f,ground(px,pz)+11-2.6f+pitch*7,pz+fz*7-fx*2.6f,yaw-1.2f,0);}
+  if(!incar)draw_foot_hands();
   if(game>=0){int x0=W/2-150,y0=H-70;
-    for(int y=y0;y<y0+18;y++)for(int x=0;x<300;x++){float f=x/300.f;
-      fb[y*W+x0+x]=fabsf(f-nd)<.012f?0xffffff:fabsf(f-zone)<.09f?0x30c040:0x333333;}
+    for(int x=0;x<300;x++){float f=x/300.f;
+      rect(x0+x,y0,1,18,fabsf(f-nd)<.012f?0xffffff:fabsf(f-zone)<.09f?0x30c040:0x333333);}
     text(x0,y0-14,"X: YESILDE BAS   DAIRE: VAZGEC");}
   char b[64];
   snprintf(b,64,"BENZIN %d",(int)fuel);text(8,H-16,b);
   snprintf(b,64,"%d KM:H   %d M",(int)(fabsf(spd)*18),(int)(dist*1000));text(W-150,H-16,b);
   text(8,8,msg);
   text(8,24,incar?"UCGEN: IN  KARE: KAMERA":"UCGEN: ARABAYA BIN");
-  if(!incar)for(int i=-3;i<=3;i++)fb[H/2*W+W/2+i]=fb[(H/2+i)*W+W/2]=0xffffff;
+  if(!incar){rect(W/2-3,H/2,7,1,0xffffff);rect(W/2,H/2-3,1,7,0xffffff);}
+  else{char g[16];snprintf(g,16,"VITES %d",gear);text(8,H-30,g);}
 }
